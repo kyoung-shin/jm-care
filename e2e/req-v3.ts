@@ -334,6 +334,8 @@ async function examEdit(fx: Fx, browser: Browser) {
   await p.waitForTimeout(2500);
   await p.locator('text=전국 모의고사 누적 현황').scrollIntoViewIfNeeded();
   const editBtns = p.getByRole('button', { name: /^수정$/ });
+  // 학생을 고른 뒤 성적을 불러오는 데 운영에서는 몇 초 걸린다
+  await editBtns.nth(1).waitFor({ timeout: 30_000 }).catch(() => {});
   ok('각 모의고사 행에 "수정" 버튼 (2회)', await editBtns.count() === 2, `${await editBtns.count()}개`);
   // 표는 최신 시험이 위로 오므로 가장 오래된(3월) 회차는 맨 아래 행이다
   await editBtns.last().click();
