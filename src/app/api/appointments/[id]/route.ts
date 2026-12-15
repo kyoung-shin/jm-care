@@ -29,6 +29,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         slot2: true,
         slot3: true,
         status: true,
+        counselorId: true,
         student: { select: { name: true, instructorId: true } },
       },
     });
@@ -77,8 +78,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (!access.canWrite) return writeForbidden();
 
     const { status, confirmedSlot } = body;
-    if (!['confirmed', 'declined'].includes(status)) {
-      return NextResponse.json({ error: 'status는 confirmed 또는 declined여야 합니다' }, { status: 400 });
+    // declined = 검토 중인 요청을 거절, cancelled = 확정된 예약을 취소
+    if (!['confirmed', 'declined', 'cancelled'].includes(status)) {
+      return NextResponse.json({ error: 'status는 confirmed · declined · cancelled 중 하나여야 합니다' }, { status: 400 });
     }
     if (status === 'confirmed' && !confirmedSlot) {
       return NextResponse.json({ error: '확정할 일시를 선택해 주세요' }, { status: 400 });
@@ -100,9 +102,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       data: { status, confirmedSlot: status === 'confirmed' ? confirmedSlot : null },
     });
 
-    // 확정하면 담임 강사의 주간 일정에도 함께 올린다. 일시를 바꾸면 일정도 따라 바뀌고,
-    // 거절로 되돌리면 일정에서 내린다.
-    const instructorId = appointment.student.instructorId;
+    // 확정하면 상담하는 사람(담임 강사, 또는 학부모가 고른 원장)의 주간 일정에도 올린다.
+    // 일시를 바꾸면 일정도 따라 바뀌고, 거절·취소하면 일정에서 내린다.
+    const instructorId = appointment.counselorId ?? appointment.student.instructorId;
     const existing = await prisma.scheduleEvent.findUnique({ where: { appointmentId: id } });
 
     if (status === 'confirmed' && parsed && instructorId) {

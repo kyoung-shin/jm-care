@@ -22,3 +22,16 @@ export function formatSlot(date: string, time: string): string {
   const label = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}(${DAY_LABELS[d.getDay()]})`;
   return `${label} ${time}`;
 }
+
+/** "2026.09.28(월) 14:00" 이 이번 주로부터 몇 주 뒤인지 (지난주면 음수). 읽을 수 없으면 null */
+export function weekOffsetOfSlot(slot?: string | null): number | null {
+  const { date } = parseSlot(slot);
+  if (!date) return null;
+  const monday = (d: Date) => {
+    const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const dow = m.getDay();
+    m.setDate(m.getDate() + (dow === 0 ? -6 : 1 - dow));
+    return m.getTime();
+  };
+  return Math.round((monday(new Date(`${date}T00:00:00`)) - monday(new Date())) / (7 * 24 * 60 * 60 * 1000));
+}

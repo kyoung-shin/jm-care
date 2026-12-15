@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authorizeStudentAccess, studentAccessError, writeForbidden } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { sortExamsChronologically } from '@/lib/exam-order';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const access = await authorizeStudentAccess((await params).id);
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       where: { studentId: id },
       orderBy: { createdAt: 'asc' },
     });
-    return NextResponse.json(exams);
+    return NextResponse.json(sortExamsChronologically(exams));
   } catch (error) {
     return NextResponse.json({ error: 'Failed to fetch mock exams' }, { status: 500 });
   }

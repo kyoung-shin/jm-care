@@ -18,13 +18,13 @@ function daysLeft(deadline: string): number | null {
 
 const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
 
-// 이번 주 월~금의 "MM.DD" 목록 (ScheduleEvent.date가 연도 없는 문자열이라 매주 계산)
-function thisWeekWeekdays(): { date: string; day: string }[] {
+// 이번 주(+weekOffset 주) 월~금의 "MM.DD" 목록 (ScheduleEvent.date가 연도 없는 문자열이라 매주 계산)
+function weekWeekdays(weekOffset = 0): { date: string; day: string }[] {
   const today = new Date();
   const dow = today.getDay();
   const mondayOffset = dow === 0 ? -6 : 1 - dow;
   const monday = new Date(today);
-  monday.setDate(today.getDate() + mondayOffset);
+  monday.setDate(today.getDate() + mondayOffset + weekOffset * 7);
   return Array.from({ length: 5 }, (_, i) => {
     const d = new Date(monday);
     d.setDate(monday.getDate() + i);
@@ -81,7 +81,10 @@ export async function GET(
       };
     });
 
-  const weekdays = thisWeekWeekdays();
+  // ?week=1 이면 다음 주, -1 이면 지난주. 너무 먼 값은 1년으로 자른다.
+  const weekParam = Number(new URL(req.url).searchParams.get('week') ?? 0);
+  const weekOffset = Number.isInteger(weekParam) ? Math.max(-52, Math.min(52, weekParam)) : 0;
+  const weekdays = weekWeekdays(weekOffset);
   const scheduleEvents = await prisma.scheduleEvent.findMany({
     where: { instructorId: id, date: { in: weekdays.map(w => w.date) } },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],
@@ -101,7 +104,8 @@ export async function GET(
 
   const now = new Date();
   const todayStr = `${String(now.getMonth() + 1).padStart(2, '0')}.${String(now.getDate()).padStart(2, '0')}`;
-  const todayItems = scheduleByDate.get(todayStr)?.length ?? 0;
+  // 다른 주를 보고 있어도 '오늘 일정' 카드는 오늘 기준이다
+  const todayItems = await prisma.scheduleEvent.count({ where: { instructorId: id, date: todayStr } });
   const urgentActions = actions.filter(a => a.status === 'overdue' || a.status === 'urgent').length;
 
   return NextResponse.json({

@@ -1,6 +1,7 @@
 // 리포트 본문 계산. 화면(ReportModal)과 PDF 출력이 같은 값을 쓰도록 여기서만 계산한다.
 
 import { subjectsForGrade, type SubjectField } from '@/lib/subjects';
+import { GRADES, stagesFromGrade } from '@/lib/grades';
 
 export interface ReportExamSource {
   id?: string;
@@ -236,35 +237,81 @@ export interface ReportRoadmap {
   currentIdx: number;
 }
 
+/** 학생 로드맵 한 단계 — 담임 입력값, 없으면 목표별 기본 로드맵으로 채운 결과 */
+export interface MergedRoadmapStep {
+  stage: string;
+  label: string;
+  desc: string;
+  /** 리포트·PDF 용 한 줄 문구 */
+  content: string;
+  /** student = 담임 입력, template = 본사 기본 로드맵, empty = 둘 다 없음 */
+  source: 'student' | 'template' | 'empty';
+  isCurrent: boolean;
+}
+
 /**
- * 리포트에 실을 학년별 로드맵.
- * 담임이 학생 현황 입력에서 적은 로드맵이 있으면 그것을 쓰고,
- * 없을 때만 본사가 올린 목표별 표(roadmap.csv)로 채운다.
+ * 학생의 장기 로드맵을 단계별로 만든다.
+ * 담임이 적은 단계는 그 내용을, 비워 둔 단계는 목표에 맞는 본사 기본 로드맵을 쓴다.
+ * 그래서 입력했던 내용을 지우고 저장하면 그 단계는 기본 로드맵으로 되돌아간다.
+ */
+export function buildStudentRoadmap(
+  student: { roadmap?: unknown; finalGoalSchool?: string | null; finalGoalDetail?: string | null; grade?: string | null },
+  rows: RoadmapRow[]
+) {
+  const own = (Array.isArray(student.roadmap) ? student.roadmap as StudentRoadmapEntry[] : [])
+    .filter(r => r && typeof r.stage === 'string');
+  const ownByStage = new Map(own.map(r => [r.stage, r]));
+  const templateGoal = matchRoadmapGoal(student.finalGoalSchool, rows, student.finalGoalDetail);
+  const templateByStage = new Map(
+    templateGoal ? rows.filter(r => r.goal === templateGoal).map(r => [r.stage, r.content]) : []
+  );
+
+  // 현재 학년부터 고3까지. 담임이 예전 학년 기준으로 적은 단계가 있으면 그것도 포함한다.
+  const stageList = stagesFromGrade(student.grade);
+  for (const r of own) if (!stageList.includes(r.stage)) stageList.push(r.stage);
+  const order = (st: string) => { const i = (GRADES as readonly string[]).indexOf(st); return i === -1 ? 99 : i; };
+  stageList.sort((a, b) => order(a) - order(b));
+
+  const ownCurrent = own.find(r => r.status === 'current')?.stage;
+  const currentStage = ownCurrent ?? (student.grade && stageList.includes(student.grade) ? student.grade : null);
+
+  const steps: MergedRoadmapStep[] = stageList.map(stage => {
+    const o = ownByStage.get(stage);
+    const label = (o?.label ?? '').trim();
+    const desc = (o?.desc ?? '').trim();
+    const isCurrent = stage === currentStage;
+    if (label || desc) {
+      return { stage, label, desc, content: label && desc ? `${label} — ${desc}` : label || desc, source: 'student', isCurrent };
+    }
+    // 본사 표는 초4~초6 을 "초등 고학년" 한 칸으로 둔다
+    const tpl = templateByStage.get(stage) ?? templateByStage.get(roadmapStageForGrade(stage) ?? '');
+    if (tpl) return { stage, label: tpl, desc: '', content: tpl, source: 'template', isCurrent };
+    return { stage, label: '', desc: '', content: '', source: 'empty', isCurrent };
+  });
+
+  return {
+    steps,
+    templateGoal,
+    hasStudentEntries: steps.some(s => s.source === 'student'),
+    hasTemplateEntries: steps.some(s => s.source === 'template'),
+  };
+}
+
+/**
+ * 리포트·PDF 에 실을 학년별 로드맵 — 내용이 있는 단계만.
+ * 단계마다 담임 입력이 우선이고, 비어 있으면 본사 기본 로드맵으로 채운다.
  */
 export function resolveReportRoadmap(
   student: { roadmap?: unknown; finalGoalSchool?: string | null; finalGoalDetail?: string | null; grade?: string | null },
   rows: RoadmapRow[]
 ): ReportRoadmap | null {
-  const own = (Array.isArray(student.roadmap) ? student.roadmap as StudentRoadmapEntry[] : [])
-    .filter(r => r && typeof r.stage === 'string' && ((r.label ?? '').trim() || (r.desc ?? '').trim()));
-  if (own.length > 0) {
-    return {
-      goal: student.finalGoalSchool?.trim() || '담임 설정 로드맵',
-      source: 'student',
-      steps: own.map(r => {
-        const label = (r.label ?? '').trim();
-        const desc = (r.desc ?? '').trim();
-        return { stage: r.stage, content: label && desc ? `${label} — ${desc}` : label || desc };
-      }),
-      currentIdx: own.findIndex(r => r.status === 'current'),
-    };
-  }
-  const plan = resolveRoadmap(student.finalGoalSchool, student.grade, rows, student.finalGoalDetail);
-  if (!plan || plan.steps.length === 0) return null;
+  const merged = buildStudentRoadmap(student, rows);
+  const steps = merged.steps.filter(s => s.source !== 'empty');
+  if (steps.length === 0) return null;
   return {
-    goal: plan.goal,
-    source: 'template',
-    steps: plan.steps.map(x => ({ stage: x.stage, content: x.content })),
-    currentIdx: plan.currentIdx,
+    goal: student.finalGoalSchool?.trim() || merged.templateGoal || '담임 설정 로드맵',
+    source: merged.hasStudentEntries ? 'student' : 'template',
+    steps: steps.map(s => ({ stage: s.stage, content: s.content })),
+    currentIdx: steps.findIndex(s => s.isCurrent),
   };
 }

@@ -6,7 +6,8 @@ import {
   YAxis, XAxis, CartesianGrid, Tooltip,
 } from 'recharts';
 import { BarChart3, Pencil, Check, X } from 'lucide-react';
-import { subjectsForGrade, averageOfSubjects, type SubjectField } from '@/lib/subjects';
+import { subjectsForGrade, averageOfSubjects, subjectTooltipOrder, type SubjectField } from '@/lib/subjects';
+import { shortExamDate, formatExamDate } from '@/lib/exam-order';
 import { computeScoreDomain, isWithinDomain } from '@/lib/chart-scale';
 
 export interface MockExamRow {
@@ -98,7 +99,10 @@ export default function MockExamChart({ mockExams, compact = false, grade, stude
   };
 
   const chartData = mockExams.map(e => {
-    const row: Record<string, string | number | null | undefined> = { name: e.name, date: e.date, 종합: e.avg };
+    // 눈금 문구를 데이터에 같이 넣는다. tickFormatter 의 순번은 "그려진 눈금" 순번이라
+    // 겹쳐서 생략된 눈금이 있으면 회차와 날짜가 어긋났다.
+    const d = shortExamDate(e.date);
+    const row: Record<string, string | number | null | undefined> = { name: e.name, tick: d ? `${e.name} (${d})` : e.name, date: e.date, 종합: e.avg };
     for (const s of subjects) row[s.label] = e[s.field];
     return row;
   });
@@ -166,14 +170,15 @@ export default function MockExamChart({ mockExams, compact = false, grade, stude
               <LineChart data={chartData} margin={{ top: 8, right: 16, bottom: 0, left: -16 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" vertical={false} />
                 <XAxis
-                  dataKey="name"
+                  dataKey="tick"
                   tick={{ fontSize: 11, fill: '#64748b' }}
-                  tickFormatter={(v, i) => `${v} (${mockExams[i]?.date?.slice(2, 7) ?? ''})`}
+                  // 첫 회차와 최신 회차 눈금은 항상 보이게 한다
+                  interval="preserveStartEnd"
                   axisLine={{ stroke: '#d6d3d1' }}
                   tickLine={false}
                 />
                 <YAxis domain={domain} ticks={ticks} allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e7e5e4' }} />
+                <Tooltip itemSorter={subjectTooltipOrder} contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e7e5e4' }} />
                 {isWithinDomain(90, domain) && <ReferenceLine y={90} stroke="#94a3b8" strokeDasharray="4 4" />}
                 {subjects.map(s => (
                   <Line key={s.label} type="monotone" dataKey={s.label} stroke={s.color} strokeWidth={1.8} dot={{ r: 3 }} connectNulls />
@@ -198,7 +203,8 @@ export default function MockExamChart({ mockExams, compact = false, grade, stude
                   </tr>
                 </thead>
                 <tbody>
-                  {mockExams.map((e, i) => {
+                  {/* 표는 최신 시험이 위로. 그래프는 왼쪽(과거) → 오른쪽(최신) 그대로 둔다 */}
+                  {mockExams.map((e, i) => ({ e, i })).reverse().map(({ e, i }) => {
                     const prev = i > 0 ? mockExams[i - 1] : null;
                     const delta = prev && typeof prev.avg === 'number' && typeof e.avg === 'number' ? (e.avg - prev.avg).toFixed(1) : null;
                     if (editable && e.id && editingId === e.id) {
@@ -243,7 +249,7 @@ export default function MockExamChart({ mockExams, compact = false, grade, stude
                       <tr key={e.id ?? i} className={`border-t border-stone-200 ${i === mockExams.length - 1 ? 'bg-amber-50/40' : ''}`}>
                         <td className="px-3 py-2.5">
                           <div className="font-semibold text-slate-900">
-                            {e.name} <span className="text-slate-500 font-normal num">· {e.date}</span>
+                            {e.name} <span className="text-slate-500 font-normal num">· {formatExamDate(e.date)}</span>
                           </div>
                           <div className="text-[10px] text-slate-500">{e.fullName}</div>
                         </td>

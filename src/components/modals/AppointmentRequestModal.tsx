@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { X, Phone, Calendar } from 'lucide-react';
 import { todayStr, parseSlot, formatSlot } from '@/lib/slot';
 
@@ -39,6 +39,20 @@ export default function AppointmentRequestModal({ studentId, type, requestedBy, 
   );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // 상담 대상 — 담임 강사 또는 원장 (새 예약에서만 고른다)
+  const [counselors, setCounselors] = useState<Array<{ id: string; label: string; role: string }>>([]);
+  const [counselorId, setCounselorId] = useState('');
+  useEffect(() => {
+    if (isEdit) return;
+    fetch(`/api/students/${studentId}/counselors`)
+      .then(r => (r.ok ? r.json() : []))
+      .then(d => {
+        if (!Array.isArray(d)) return;
+        setCounselors(d);
+        if (d[0]) setCounselorId(d[0].id);
+      })
+      .catch(() => {});
+  }, [isEdit, studentId]);
 
   const baseTitle = type === 'phone' ? '상담 전화 예약' : '대면 상담 예약';
   const title = isEdit ? `${baseTitle} 일시 변경` : baseTitle;
@@ -70,7 +84,7 @@ export default function AppointmentRequestModal({ studentId, type, requestedBy, 
         : await fetch(`/api/students/${studentId}/appointments`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type, ...payload, requestedBy }),
+            body: JSON.stringify({ type, ...payload, requestedBy, counselorId: counselorId || undefined }),
           });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
@@ -95,7 +109,26 @@ export default function AppointmentRequestModal({ studentId, type, requestedBy, 
             <button onClick={onClose} className="text-slate-400 hover:text-slate-700"><X size={20} /></button>
           </div>
           <div className="p-6 space-y-4">
-            <div className="text-xs text-slate-500">희망하시는 일시를 우선순위 순으로 3개 선택해 주세요. 강사가 확인 후 하나로 확정합니다.</div>
+            {!isEdit && counselors.length > 0 && (
+              <div>
+                <label className="text-[11px] font-semibold text-slate-600 mb-1.5 block">상담 대상 <span className="text-red-500">*</span></label>
+                <div className="flex flex-wrap gap-2">
+                  {counselors.map(c => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setCounselorId(c.id)}
+                      className={`text-xs px-3 py-2 rounded-lg border transition-colors ${
+                        counselorId === c.id ? 'border-slate-900 bg-slate-900 text-white' : 'border-stone-300 bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="text-xs text-slate-500">희망하시는 일시를 우선순위 순으로 3개 선택해 주세요. 상담하실 분이 확인 후 하나로 확정합니다.</div>
             {isEdit && appointment.status === 'confirmed' && (
               <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 leading-relaxed">
                 이미 <span className="font-semibold num">{appointment.confirmedSlot}</span> 으로 확정된 예약입니다.

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import {
   AlertTriangle, CheckCircle2, Target, MessageSquare,
   ArrowUpRight, Sparkles, FileText,
-  Activity, TrendingUp, BookOpen, UserCog, UserPlus,
+  Activity, TrendingUp, BookOpen, UserCog, UserPlus, Users, Pencil,
 } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, ReferenceLine, YAxis } from 'recharts';
 import MockExamChart, { type MockExamRow } from '@/components/charts/MockExamChart';
@@ -15,10 +15,14 @@ import CounselingModal from '@/components/modals/CounselingModal';
 import ReportModal from '@/components/modals/ReportModal';
 import StudentPickerModal from '@/components/modals/StudentPickerModal';
 import StudentEditModal from '@/components/modals/StudentEditModal';
+import StudentInputModal from '@/components/modals/StudentInputModal';
 import Footer from '@/components/dashboard/Footer';
+import AppointmentRequestsPanel from '@/components/dashboard/AppointmentRequestsPanel';
 import { statusConfig, actionStatusConfig, type CounselingRecord } from '@/lib/dummy-data';
 import { subjectsForGrade } from '@/lib/subjects';
 import { computeScoreDomain } from '@/lib/chart-scale';
+import { buildStudentRoadmap, type RoadmapRow } from '@/lib/report-data';
+import { formatExamDate } from '@/lib/exam-order';
 
 
 interface StudentDetail {
@@ -70,7 +74,7 @@ function computeSubjects(
     const gap = typeof current === 'number' && typeof target === 'number' ? current - target : null;
     const status: ComputedSubject['status'] =
       gap === null ? null : gap >= 0 ? 'good' : gap >= -3 ? 'close' : gap >= -6 ? 'lacking' : 'risk';
-    return { name, current, target, gap, status, source: latest ? `${latest.name} · ${latest.date}` : '기록 없음', trend };
+    return { name, current, target, gap, status, source: latest ? `${latest.name} · ${formatExamDate(latest.date)}` : '기록 없음', trend };
   });
 }
 
@@ -81,10 +85,16 @@ const DEFAULT_RISK_SIGNALS: StudentDetail['riskSignals'] = [
   { label: '종합 이탈위험', value: '—', detail: '기록 없음', tone: 'good' },
 ];
 
+const PICKED_KEY = 'jm.director.studentId';
+
 function DirectorPage() {
   const [branchId, setBranchId] = useState<string | null>(null);
+  // 학부모가 원장을 상담 대상으로 고른 예약을 처리하는 데 쓴다
+  const [myId, setMyId] = useState<string | null>(null);
   const [studentId, setStudentId] = useState<string | null>(null);
   const [noStudents, setNoStudents] = useState(false);
+  // 본사 목표별 기본 로드맵 — 담임이 비워 둔 단계를 채운다
+  const [roadmapRows, setRoadmapRows] = useState<RoadmapRow[]>([]);
   // 리포트 모달에서 대상 학생을 바꿀 때 쓰는 지점 학생 목록
   const [branchStudents, setBranchStudents] = useState<Array<{ id: string; name: string; grade: string }>>([]);
   const [student, setStudent] = useState<StudentDetail | null>(null);
@@ -92,6 +102,8 @@ function DirectorPage() {
   const [reportOpen, setReportOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  // 원장도 학생 종합 현황(목표점수·로드맵·학생부 기록 등)을 직접 입력한다
+  const [inputOpen, setInputOpen] = useState(false);
   const [counselingModal, setCounselingModal] = useState<{
     mode: 'new' | 'detail';
     data?: CounselingRecord;
@@ -99,15 +111,26 @@ function DirectorPage() {
   } | null>(null);
 
   useEffect(() => {
+    fetch('/api/admin/goal-roadmaps').then(r => (r.ok ? r.json() : [])).then(d => { if (Array.isArray(d)) setRoadmapRows(d); }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     fetch('/api/auth/me')
       .then(r => r.json())
       .then(async me => {
         if (!me?.branchId) return;
         setBranchId(me.branchId);
+        setMyId(me.id ?? null);
         const students = await fetch(`/api/students?branchId=${me.branchId}`).then(r => r.json());
         if (Array.isArray(students) && students.length > 0) {
           setBranchStudents(students.map((s: { id: string; name: string; grade: string }) => ({ id: s.id, name: s.name, grade: s.grade })));
-          setStudentId(students[0].id);
+          // 이번 접속에서 고른 학생이 있으면 그 학생, 없으면 목록을 띄워 고르게 한다
+          // (예전엔 마지막에 등록한 학생 한 명만 떠서 다른 학생을 찾아 들어가야 했다)
+          let remembered: string | null = null;
+          try { remembered = sessionStorage.getItem(PICKED_KEY); } catch { /* 저장소 사용 불가 */ }
+          const keep = students.find((s: { id: string }) => s.id === remembered);
+          setStudentId(keep ? keep.id : students[0].id);
+          if (!keep && students.length > 1) setPickerOpen(true);
         } else {
           setNoStudents(true);
         }
@@ -133,36 +156,40 @@ function DirectorPage() {
       .catch(() => setCounselingList([]));
   }, [studentId, reloadStudent]);
 
-  const handleSaveCounseling = useCallback(async (record: CounselingRecord) => {
+  const reloadCounselings = useCallback(() => {
     if (!studentId) return;
-    setCounselingList(prev => [record, ...prev]);
-    setCounselingModal(null);
-    try {
-      await fetch(`/api/students/${studentId}/counselings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      });
-    } catch { /* best-effort */ }
+    fetch(`/api/students/${studentId}/counselings`)
+      .then(r => r.json())
+      .then(d => { if (Array.isArray(d)) setCounselingList(d); })
+      .catch(() => {});
   }, [studentId]);
 
-  const handleToggleAction = useCallback(async (counselingDate: string) => {
+  // 새 기록은 추가, 불러온 기록을 고쳤다면 그 기록을 수정한다
+  const handleSaveCounseling = useCallback(async (record: CounselingRecord, _sid?: string, counselingId?: string) => {
     if (!studentId) return;
-    setCounselingList(prev =>
-      prev.map(c =>
-        c.date === counselingDate
-          ? { ...c, action: { ...c.action, status: c.action.status === 'completed' ? 'in-progress' : 'completed' } }
-          : c
-      )
-    );
+    setCounselingModal(null);
+    try {
+      await fetch(
+        counselingId ? `/api/students/${studentId}/counselings/${counselingId}` : `/api/students/${studentId}/counselings`,
+        { method: counselingId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) }
+      );
+    } catch { /* best-effort */ }
+    reloadCounselings();
+  }, [studentId, reloadCounselings]);
+
+  // 액션 완료 토글 — 같은 날짜 상담이 여럿이어도 정확히 그 기록만 바뀌도록 id 로 처리한다
+  const handleToggleAction = useCallback(async (record: CounselingRecord) => {
+    if (!studentId) return;
+    setCounselingModal(null);
     try {
       await fetch(`/api/students/${studentId}/counselings`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: counselingDate }),
+        body: JSON.stringify(record.id ? { counselingId: record.id } : { date: record.date }),
       });
     } catch { /* best-effort */ }
-  }, [studentId]);
+    reloadCounselings();
+  }, [studentId, reloadCounselings]);
 
   if (noStudents) {
     return (
@@ -194,6 +221,7 @@ function DirectorPage() {
   const avgDelta = firstExam && lastExam && typeof firstExam.avg === 'number' && typeof lastExam.avg === 'number'
     ? +(lastExam.avg - firstExam.avg).toFixed(1)
     : null;
+  const roadmapView = buildStudentRoadmap(student, roadmapRows);
   const currentRoadmapLabel = student.roadmap?.find(r => r.status === 'current')?.label ?? '진행 단계';
 
   return (
@@ -211,6 +239,12 @@ function DirectorPage() {
           </button>
           <button onClick={() => setCounselingModal({ mode: 'new', prefill: null })} className="px-3 py-1.5 bg-slate-900 text-white rounded hover:bg-slate-800 flex items-center gap-1">
             <MessageSquare size={12} /> 상담 기록 +
+          </button>
+          <button onClick={() => setPickerOpen(true)} className="px-3 py-1.5 bg-white border border-stone-300 text-slate-700 rounded hover:bg-stone-50 flex items-center gap-1">
+            <Users size={12} /> 학생 선택{branchStudents.length > 0 ? ` (${branchStudents.length}명)` : ''}
+          </button>
+          <button onClick={() => setInputOpen(true)} className="px-3 py-1.5 bg-white border border-stone-300 text-slate-700 rounded hover:bg-stone-50 flex items-center gap-1">
+            <Pencil size={12} /> 현황 입력
           </button>
           <button onClick={() => setEditOpen(true)} className="px-3 py-1.5 bg-white border border-stone-300 text-slate-700 rounded hover:bg-stone-50 flex items-center gap-1">
             <UserCog size={12} /> 학생 정보 수정
@@ -298,7 +332,7 @@ function DirectorPage() {
         </div>
       </div>
 
-      <Roadmap roadmap={student.roadmap} daysUntilCSAT={student.daysUntilCSAT} daysUntilHS={student.daysUntilHS} finalGoalSchool={student.finalGoalSchool} studentGrade={student.grade} />
+      <Roadmap {...roadmapView} daysUntilCSAT={student.daysUntilCSAT} daysUntilHS={student.daysUntilHS} finalGoalSchool={student.finalGoalSchool} />
       <MockExamChart mockExams={student.mockExams} grade={student.grade} studentId={student.id} onChanged={reloadStudent} />
 
       {/* 핵심 4과목 */}
@@ -417,7 +451,7 @@ function DirectorPage() {
                           <div className="text-[10px] text-slate-500 mt-0.5">담당 {c.action.owner} · 기한 <span className="num">{c.action.deadline}</span></div>
                         </div>
                         <button
-                          onClick={e => { e.stopPropagation(); handleToggleAction(c.date); }}
+                          onClick={e => { e.stopPropagation(); handleToggleAction(c); }}
                           className={`text-[10px] px-2 py-1 rounded font-semibold shrink-0 transition-colors ${c.action.status === 'completed' ? 'bg-emerald-600 text-white hover:bg-emerald-700' : `${aCfg.bg} ${aCfg.text} hover:ring-1 hover:ring-slate-300`}`}
                         >
                           {c.action.status === 'completed' ? '✓ 완료' : aCfg.label}
@@ -485,6 +519,8 @@ function DirectorPage() {
         </div>
       </div>
 
+      {myId && <AppointmentRequestsPanel ownerId={myId} title="원장 상담 예약 요청" />}
+
       <Footer perspective="원장" />
 
       {reportOpen && (
@@ -502,9 +538,19 @@ function DirectorPage() {
           data={counselingModal.data}
           prefill={counselingModal.prefill}
           studentName={student?.name}
+          studentId={studentId ?? undefined}
           onClose={() => setCounselingModal(null)}
           onSave={handleSaveCounseling}
           onToggleAction={handleToggleAction}
+        />
+      )}
+      {inputOpen && studentId && student && (
+        <StudentInputModal
+          studentId={studentId}
+          studentName={student.name}
+          grade={student.grade}
+          onClose={() => setInputOpen(false)}
+          onSaved={reloadStudent}
         />
       )}
       {editOpen && studentId && (
@@ -519,7 +565,11 @@ function DirectorPage() {
         <StudentPickerModal
           branchId={branchId}
           currentStudentId={studentId ?? undefined}
-          onSelect={id => { setStudentId(id); setPickerOpen(false); }}
+          onSelect={id => {
+            setStudentId(id);
+            setPickerOpen(false);
+            try { sessionStorage.setItem(PICKED_KEY, id); } catch { /* 저장소 사용 불가 */ }
+          }}
           onClose={() => setPickerOpen(false)}
         />
       )}

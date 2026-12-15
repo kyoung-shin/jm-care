@@ -27,6 +27,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: '학년도를 올바르게 입력해 주세요' }, { status: 400 });
     }
 
+    const dup = await prisma.admissionSchool.findUnique({ where: { name_year: { name: name.trim(), year: yearNum } } });
+    if (dup) {
+      return NextResponse.json({ error: `${yearNum}학년도에 '${name.trim()}' 학교가 이미 있습니다`, existingId: dup.id }, { status: 409 });
+    }
+
     const school = await prisma.admissionSchool.create({
       data: {
         name: name.trim(),

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Plus, Pencil, Trash2, Check, X } from 'lucide-react';
+import { GRADES } from '@/lib/grades';
 
 interface Student { id: string; name: string; grade: string; school: string; overallReadiness?: number; instructor?: { name: string }; }
 
@@ -65,7 +66,7 @@ export default function AdminStudentsPage() {
                 <td className="px-4 py-3">
                   {editId === s.id
                     ? <select value={editData.grade || ''} onChange={e => setEditData(d => ({ ...d, grade: e.target.value }))} className="text-sm border border-stone-300 rounded px-2 py-1 bg-white">
-                        {['중1','중2','중3','고1','고2','고3'].map(g => <option key={g}>{g}</option>)}
+                        {GRADES.map(g => <option key={g}>{g}</option>)}
                       </select>
                     : s.grade}
                 </td>

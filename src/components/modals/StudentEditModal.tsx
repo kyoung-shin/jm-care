@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { X, Save, AlertCircle, UserCog } from 'lucide-react';
 import GoalPicker, { useAdmissionCatalog } from '@/components/GoalPicker';
+import { GRADES } from '@/lib/grades';
 
 interface Props {
   studentId: string;
@@ -31,7 +32,6 @@ const EMPTY: StudentForm = {
   midGoalSchool: '', midGoalDetail: '', midGoalTrack: '',
 };
 
-const GRADES = ['초1', '초2', '초3', '초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3'];
 const inputCls = 'w-full text-sm border border-stone-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-slate-300';
 
 export default function StudentEditModal({ studentId, branchId, onClose, onSaved }: Props) {

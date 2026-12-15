@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   FileText, MessageSquare, Flame, AlertTriangle, Calendar, Activity,
-  Users, Inbox, Phone, Eye, Pencil, CalendarClock, UserPlus,
+  Users, Inbox, Eye, Pencil, UserPlus,
 } from 'lucide-react';
 import CounselingModal from '@/components/modals/CounselingModal';
 import ReportModal from '@/components/modals/ReportModal';
@@ -16,13 +16,9 @@ import StudentPickerModal from '@/components/modals/StudentPickerModal';
 import ScheduleEventModal from '@/components/modals/ScheduleEventModal';
 import Footer from '@/components/dashboard/Footer';
 import { statusConfig, actionStatusConfig, type CounselingRecord } from '@/lib/dummy-data';
-import { todayStr, formatSlot, parseSlot } from '@/lib/slot';
+import { weekOffsetOfSlot } from '@/lib/slot';
+import AppointmentRequestsPanel from '@/components/dashboard/AppointmentRequestsPanel';
 
-const bookingStatusConfig: Record<string, { label: string; bg: string; text: string }> = {
-  pending: { label: '검토 중', bg: 'bg-amber-100', text: 'text-amber-700' },
-  confirmed: { label: '확정', bg: 'bg-emerald-100', text: 'text-emerald-700' },
-  declined: { label: '거절됨', bg: 'bg-stone-200', text: 'text-slate-500' },
-};
 
 interface RealStudent {
   id: string;
@@ -56,17 +52,6 @@ interface ScheduleDay {
   items: { id: string; time: string; type: string; label: string; urgent: boolean }[];
 }
 
-interface AppointmentRequestItem {
-  id: string;
-  type: string;
-  slot1: string;
-  slot2: string;
-  slot3: string;
-  status: string;
-  confirmedSlot: string | null;
-  createdAt: string;
-  student: { id: string; name: string };
-}
 
 interface Summary {
   instructor: { id: string; name: string; branch: string | null };
@@ -83,7 +68,8 @@ function InstructorPage() {
   const [branchId, setBranchId] = useState<string | null>(null);
   const [instructorId, setInstructorId] = useState<string | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [appointments, setAppointments] = useState<AppointmentRequestItem[]>([]);
+  // 주간 일정에서 보고 있는 주 (0 = 이번 주, 1 = 다음 주 …)
+  const [weekOffset, setWeekOffset] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportStudentPickerOpen, setReportStudentPickerOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<RealStudent | null>(null);
@@ -96,10 +82,6 @@ function InstructorPage() {
   const [inputStudent, setInputStudent] = useState<RealStudent | null>(null);
   // 담당 학생 상세 보기 (성적·목표·상담 기록 확인용)
   const [detailStudent, setDetailStudent] = useState<RealStudent | null>(null);
-  // 확정된 예약의 일시를 바꾸는 중인 항목
-  const [reschedule, setReschedule] = useState<string | null>(null);
-  const [customSlot, setCustomSlot] = useState<Record<string, { date: string; time: string }>>({});
-  const [apptError, setApptError] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetch('/api/auth/me')
@@ -123,45 +105,13 @@ function InstructorPage() {
 
   const loadSummary = useCallback(() => {
     if (!instructorId) return;
-    fetch(`/api/instructors/${instructorId}/summary`)
+    fetch(`/api/instructors/${instructorId}/summary?week=${weekOffset}`)
       .then(r => r.json())
       .then(d => { if (!d.error) setSummary(d); })
       .catch(() => {});
-  }, [instructorId]);
+  }, [instructorId, weekOffset]);
 
   useEffect(() => { loadSummary(); }, [loadSummary]);
-
-  const loadAppointments = useCallback(() => {
-    if (!instructorId) return;
-    fetch(`/api/instructors/${instructorId}/appointments`)
-      .then(r => r.json())
-      .then(d => { if (Array.isArray(d)) setAppointments(d); })
-      .catch(() => {});
-  }, [instructorId]);
-
-  useEffect(() => { loadAppointments(); }, [loadAppointments]);
-
-  const handleDecideAppointment = async (id: string, status: 'confirmed' | 'declined', confirmedSlot?: string) => {
-    setApptError(e => ({ ...e, [id]: '' }));
-    try {
-      const res = await fetch(`/api/appointments/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, confirmedSlot }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        setApptError(e => ({ ...e, [id]: d.error || '처리에 실패했습니다' }));
-        return;
-      }
-      setReschedule(null);
-      loadAppointments();
-      // 확정·거절은 주간 일정에도 반영되므로 요약도 다시 읽는다
-      loadSummary();
-    } catch {
-      setApptError(e => ({ ...e, [id]: '네트워크 오류가 발생했습니다' }));
-    }
-  };
 
   if (!summary) {
     return (
@@ -172,13 +122,14 @@ function InstructorPage() {
   }
 
   // 상담 대상은 모달에서 고른 학생이다 (예전에는 목록 첫 학생으로 고정돼 있었다)
-  const handleSaveCounseling = async (record: CounselingRecord, targetId?: string) => {
+  const handleSaveCounseling = async (record: CounselingRecord, targetId?: string, counselingId?: string) => {
     setCounselingModal(null);
     const target = targetId ?? summary.students[0]?.id;
     if (!target) return;
     try {
-      await fetch(`/api/students/${target}/counselings`, {
-        method: 'POST',
+      // 불러온 기록을 고쳤다면 수정, 아니면 새 기록
+      await fetch(counselingId ? `/api/students/${target}/counselings/${counselingId}` : `/api/students/${target}/counselings`, {
+        method: counselingId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(record),
       });
@@ -384,14 +335,28 @@ function InstructorPage() {
       {/* 이번 주 일정 */}
       <div className="bg-white border border-stone-200 rounded-xl p-6 mb-4">
         <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2"><Calendar size={14} className="text-slate-700" /><div className="serif-ko text-base font-bold text-slate-900">이번 주 일정</div></div>
-          <button onClick={() => setScheduleModalOpen(true)} className="text-[11px] px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-stone-50 font-semibold text-slate-700">
-            + 일정 추가
-          </button>
+          <div className="flex items-center gap-2">
+            <Calendar size={14} className="text-slate-700" />
+            <div className="serif-ko text-base font-bold text-slate-900" data-testid="schedule-title">
+              {weekOffset === 0 ? '이번 주 일정' : `${summary.schedule[0]?.date} ~ ${summary.schedule[summary.schedule.length - 1]?.date} 일정`}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button onClick={() => setWeekOffset(w => w - 1)} className="text-[11px] px-2 py-1 border border-stone-300 rounded-lg hover:bg-stone-50 text-slate-700" aria-label="이전 주">‹ 이전 주</button>
+            {weekOffset !== 0 && (
+              <button onClick={() => setWeekOffset(0)} className="text-[11px] px-2 py-1 border border-stone-300 rounded-lg hover:bg-stone-50 text-slate-700">이번 주</button>
+            )}
+            <button onClick={() => setWeekOffset(w => w + 1)} className="text-[11px] px-2 py-1 border border-stone-300 rounded-lg hover:bg-stone-50 text-slate-700" aria-label="다음 주">다음 주 ›</button>
+            <button onClick={() => setScheduleModalOpen(true)} className="ml-1 text-[11px] px-2.5 py-1 border border-stone-300 rounded-lg hover:bg-stone-50 font-semibold text-slate-700">
+              + 일정 추가
+            </button>
+          </div>
         </div>
-        {summary.schedule.every(day => day.items.length === 0) ? (
-          <div className="text-xs text-slate-400 text-center py-6">등록된 일정이 없습니다</div>
-        ) : (
+        {/* 일정이 없어도 요일 칸은 그대로 둔다 (예전엔 통째로 사라져 공란처럼 보였다) */}
+        {summary.schedule.every(day => day.items.length === 0) && (
+          <div className="text-[11px] text-slate-400 mb-2">이 주에는 등록된 일정이 없습니다</div>
+        )}
+        {(
           <div className="grid grid-cols-5 gap-3">
             {summary.schedule.map((day, i) => (
               <div key={i} className="border border-stone-200 rounded-lg overflow-hidden">
@@ -423,114 +388,17 @@ function InstructorPage() {
         )}
       </div>
 
-      {/* 상담 예약 요청 */}
-      <div className="bg-white border border-stone-200 rounded-xl p-6 mb-4">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2"><Phone size={14} className="text-slate-700" /><div className="serif-ko text-base font-bold text-slate-900">상담 예약 요청</div></div>
-          {appointments.filter(a => a.status === 'pending').length > 0 && (
-            <div className="text-[10px] px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold">
-              대기 {appointments.filter(a => a.status === 'pending').length}건
-            </div>
-          )}
-        </div>
-        {appointments.length === 0 ? (
-          <div className="text-xs text-slate-400 text-center py-6">등록된 예약 요청이 없습니다</div>
-        ) : (
-          <div className="space-y-2.5">
-            {appointments.map(a => {
-              const cfg = bookingStatusConfig[a.status] ?? bookingStatusConfig.pending;
-              const slots = [a.slot1, a.slot2, a.slot3];
-              return (
-                <div key={a.id} className="border border-stone-200 rounded-lg p-4">
-                  <div className="flex items-start justify-between mb-2.5">
-                    <div className="flex items-center gap-2">
-                      {a.type === 'phone' ? <Phone size={13} className="text-slate-500" /> : <Calendar size={13} className="text-slate-500" />}
-                      <div className="text-sm font-bold text-slate-900">{a.student.name}</div>
-                      <div className="text-[11px] text-slate-500">{a.type === 'phone' ? '상담 전화 예약' : '대면 상담 예약'}</div>
-                    </div>
-                    <div className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${cfg.bg} ${cfg.text}`}>{cfg.label}</div>
-                  </div>
-                  {a.status === 'pending' || reschedule === a.id ? (
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap gap-2">
-                        {slots.map((slot, i) => (
-                          <button
-                            key={i}
-                            onClick={() => handleDecideAppointment(a.id, 'confirmed', slot)}
-                            className={`text-[11px] num px-2.5 py-1.5 border rounded-lg font-semibold transition-colors ${
-                              a.confirmedSlot === slot
-                                ? 'border-emerald-400 bg-emerald-50 text-emerald-700'
-                                : 'border-stone-300 hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 text-slate-700'
-                            }`}
-                          >
-                            {slot} {reschedule === a.id ? '으로 변경' : '확정'}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {/* 달력·시간 선택으로 일시를 고른다. 서버가 받는 "2026.09.28(월) 14:00" 형식은 formatSlot 이 조립한다 */}
-                        <input
-                          type="date"
-                          aria-label="직접 선택 날짜"
-                          value={customSlot[a.id]?.date ?? ''}
-                          min={todayStr()}
-                          onChange={e => setCustomSlot(c => ({ ...c, [a.id]: { date: e.target.value, time: c[a.id]?.time ?? '' } }))}
-                          className="text-[11px] num border border-stone-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-slate-300"
-                        />
-                        <input
-                          type="time"
-                          aria-label="직접 선택 시간"
-                          step={600}
-                          value={customSlot[a.id]?.time ?? ''}
-                          onChange={e => setCustomSlot(c => ({ ...c, [a.id]: { date: c[a.id]?.date ?? '', time: e.target.value } }))}
-                          className="text-[11px] num border border-stone-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-slate-300"
-                        />
-                        <button
-                          onClick={() => handleDecideAppointment(a.id, 'confirmed', formatSlot(customSlot[a.id]?.date ?? '', customSlot[a.id]?.time ?? ''))}
-                          disabled={!customSlot[a.id]?.date || !customSlot[a.id]?.time}
-                          className="text-[11px] px-2.5 py-1.5 bg-slate-900 text-white rounded-lg font-semibold hover:bg-slate-800 disabled:opacity-40"
-                        >
-                          이 일시로 확정
-                        </button>
-                        <button
-                          onClick={() => handleDecideAppointment(a.id, 'declined')}
-                          className="text-[11px] px-2.5 py-1.5 border border-stone-300 rounded-lg hover:border-red-300 hover:bg-red-50 hover:text-red-600 text-slate-500 font-semibold transition-colors"
-                        >
-                          {reschedule === a.id ? '예약 취소' : '거절'}
-                        </button>
-                        {reschedule === a.id && (
-                          <button onClick={() => setReschedule(null)} className="text-[11px] px-2 py-1.5 text-slate-500 hover:text-slate-800">취소</button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="text-[11px] text-slate-600 num">
-                        {a.status === 'confirmed' ? `확정 일시 · ${a.confirmedSlot}` : `요청 일시 · ${slots.join(' / ')}`}
-                        {a.status === 'confirmed' && <span className="text-slate-400 ml-1.5">· 금주 일정에 표시됩니다</span>}
-                      </div>
-                      <button
-                        onClick={() => {
-                          setReschedule(a.id);
-                          // 지금 확정된 일시를 달력에 미리 띄워 두고 바꿀 부분만 고르게 한다
-                          const current = parseSlot(a.confirmedSlot);
-                          if (current.date) setCustomSlot(c => ({ ...c, [a.id]: current }));
-                        }}
-                        className="flex items-center gap-1 text-[11px] px-2.5 py-1.5 border border-stone-300 rounded-lg text-slate-700 hover:bg-stone-50 shrink-0"
-                      >
-                        <CalendarClock size={11} /> {a.status === 'confirmed' ? '일시 변경' : '다시 처리'}
-                      </button>
-                    </div>
-                  )}
-                  {apptError[a.id] && (
-                    <div className="mt-2 text-[11px] text-red-600 font-semibold">{apptError[a.id]}</div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      {/* 상담 예약 요청 — 확정·변경하면 그 주 일정으로 이동해 바로 보이게 한다 */}
+      {instructorId && (
+        <AppointmentRequestsPanel
+          ownerId={instructorId}
+          onChanged={slot => {
+            const offset = slot ? weekOffsetOfSlot(slot) : null;
+            if (offset !== null && offset !== weekOffset) setWeekOffset(offset);
+            else loadSummary();
+          }}
+        />
+      )}
 
       <Footer perspective="강사" extra="강사 본인이 담당하는 학생/액션/일정만 노출됩니다 · 권한 분리 적용" />
 

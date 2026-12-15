@@ -56,6 +56,8 @@ export interface CounselingAction {
 }
 
 export interface CounselingRecord {
+  /** DB 에 저장된 기록이면 id 가 있다 (수정·이어쓰기에 쓴다) */
+  id?: string;
   date: string;
   type: string;
   topic: string;

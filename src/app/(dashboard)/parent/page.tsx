@@ -7,7 +7,8 @@ import {
   Calendar, MessageSquare, FileText, Phone, ChevronRight, Eye,
 } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip } from 'recharts';
-import { subjectsForGrade } from '@/lib/subjects';
+import { subjectsForGrade, subjectTooltipOrder } from '@/lib/subjects';
+import { gradeRank } from '@/lib/grades';
 import { computeScoreDomain } from '@/lib/chart-scale';
 import ReportModal from '@/components/modals/ReportModal';
 import AppointmentRequestModal from '@/components/modals/AppointmentRequestModal';
@@ -18,6 +19,7 @@ const bookingStatusConfig: Record<string, { label: string; bg: string; text: str
   pending: { label: '검토 중', bg: 'bg-amber-500/20', text: 'text-amber-300' },
   confirmed: { label: '확정', bg: 'bg-emerald-500/20', text: 'text-emerald-300' },
   declined: { label: '조율 필요', bg: 'bg-red-500/20', text: 'text-red-300' },
+  cancelled: { label: '취소됨', bg: 'bg-slate-500/30', text: 'text-slate-300' },
 };
 
 
@@ -36,6 +38,7 @@ interface RealStatusUpdate { overallReadiness: number | null; createdAt: string;
 interface RealAppointment {
   id: string; type: string; slot1: string; slot2: string; slot3: string;
   status: string; confirmedSlot: string | null; createdAt: string;
+  counselor?: { name: string; role: string } | null;
 }
 interface Child {
   id: string; name: string; grade: string; school: string; enrolledMonths: number;
@@ -67,11 +70,6 @@ function relativeTimeKo(dateStr: string): string {
   return `${months}개월 전 작성`;
 }
 
-const GRADE_ORDER = ['초1', '초2', '초3', '초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3'];
-function gradeRank(grade?: string | null): number {
-  const i = grade ? GRADE_ORDER.indexOf(grade) : -1;
-  return i === -1 ? -1 : i;
-}
 
 function computeGrowth(mockExams: RealMockExam[], grade?: string | null) {
   if (mockExams.length < 2) return null;
@@ -128,6 +126,8 @@ export default function ParentPage() {
   // 형제·자매가 연결된 경우 전환할 수 있도록 목록을 들고 있는다
   const [siblings, setSiblings] = useState<Array<{ id: string; name: string; grade: string }>>([]);
   const [loading, setLoading] = useState(true);
+  // 원장이 "학부모 관점"으로 들어오면 지점 학생 중 하나를 골라 학부모 화면을 미리 본다
+  const [previewMode, setPreviewMode] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [openReportId, setOpenReportId] = useState<string | null>(null);
   const [bookingType, setBookingType] = useState<'phone' | 'in_person' | null>(null);
@@ -148,8 +148,13 @@ export default function ParentPage() {
   useEffect(() => {
     fetch('/api/auth/me').then(r => r.json()).then(async me => {
       if (!me?.id) { setLoading(false); return; }
-      if (me.name) setParentName(me.name);
-      const children = await fetch(`/api/students?parentId=${me.id}`).then(r => r.json());
+      const isDirector = me.role === 'DIRECTOR';
+      setPreviewMode(isDirector);
+      if (me.name && !isDirector) setParentName(me.name);
+      // 원장은 연결된 자녀가 없으므로 지점 학생 전체를 고를 수 있게 한다
+      const children = await fetch(
+        isDirector ? `/api/students?branchId=${me.branchId ?? ''}` : `/api/students?parentId=${me.id}`
+      ).then(r => r.json());
       if (!Array.isArray(children) || children.length === 0) { setLoading(false); return; }
       // 학년이 높은 자녀부터 보여 준다. 문자열 비교로는 초/중/고 순서가 나오지 않아
       // 학제 순서를 명시적으로 쓴다.
@@ -175,7 +180,9 @@ export default function ParentPage() {
     return (
       <RoleGuard allowed={['PARENT', 'DIRECTOR']}>
         <div className="bg-[#f9f6f0] min-h-screen flex items-center justify-center text-sm text-slate-500 text-center px-8">
-          연결된 자녀 정보가 없습니다.<br />학원에 문의해 계정과 자녀를 연결해 주세요.
+          {previewMode
+            ? <>지점에 등록된 학생이 없습니다.<br />학생을 등록하면 학부모 화면을 미리 볼 수 있습니다.</>
+            : <>연결된 자녀 정보가 없습니다.<br />학원에 문의해 계정과 자녀를 연결해 주세요.</>}
         </div>
       </RoleGuard>
     );
@@ -198,7 +205,21 @@ export default function ParentPage() {
       <div className="max-w-5xl mx-auto px-8 py-10">
         <div className="mb-8 pb-6 border-b border-stone-300/60">
           <div className="text-[11px] uppercase tracking-[0.2em] text-slate-500 mb-2">JONGRO M-SCHOOL · For Parents</div>
-          {siblings.length > 1 && (
+          {previewMode && (
+            <div className="flex items-center gap-2 mb-4 bg-slate-900 text-white rounded-lg px-3 py-2 text-xs">
+              <span className="font-semibold shrink-0">원장 미리보기</span>
+              <span className="text-slate-300 shrink-0">이 학생의 학부모가 보는 화면입니다 ·</span>
+              <select
+                aria-label="미리볼 학생"
+                value={childId ?? ''}
+                onChange={e => switchChild(e.target.value)}
+                className="text-xs text-slate-900 bg-white rounded px-2 py-1"
+              >
+                {siblings.map(s => <option key={s.id} value={s.id}>{s.name} · {s.grade}</option>)}
+              </select>
+            </div>
+          )}
+          {!previewMode && siblings.length > 1 && (
             <div className="flex items-center gap-2 mb-4">
               <span className="text-[11px] text-slate-500 shrink-0">자녀 선택</span>
               <div className="flex flex-wrap gap-1.5">
@@ -317,7 +338,7 @@ export default function ParentPage() {
                       <LineChart data={chartData} margin={{ top: 8, right: 12, bottom: 0, left: -20 }}>
                         <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
                         <YAxis domain={avgDomain} ticks={avgTicks} allowDecimals={false} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                        <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }} />
+                        <Tooltip itemSorter={subjectTooltipOrder} contentStyle={{ fontSize: 11, borderRadius: 8 }} />
                         <Line type="monotone" dataKey="avg" name="종합 백분위" stroke="#059669" strokeWidth={2.5} dot={{ r: 4, fill: '#059669' }} />
                       </LineChart>
                     </ResponsiveContainer>
@@ -468,7 +489,10 @@ export default function ParentPage() {
                   <button
                     key={i}
                     onClick={() => setBookingType(btn.type)}
-                    className="w-full flex items-center gap-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg p-3 text-left transition-colors"
+                    // 원장 미리보기에서는 학부모 대신 예약을 넣지 않도록 막는다
+                    disabled={previewMode}
+                    title={previewMode ? '원장 미리보기에서는 예약할 수 없습니다' : undefined}
+                    className="w-full flex items-center gap-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg p-3 text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <btn.icon size={14} className="text-amber-300" />
                     <div className="flex-1">
@@ -488,11 +512,12 @@ export default function ParentPage() {
                       return (
                         <div key={a.id} className="flex items-center justify-between gap-2 text-[11px]">
                           <div className="text-slate-300 min-w-0 truncate">
-                            {a.type === 'phone' ? '전화' : '대면'} · {a.status === 'confirmed' && a.confirmedSlot ? a.confirmedSlot : a.slot1}
+                            {a.type === 'phone' ? '전화' : '대면'}{a.counselor?.role === 'DIRECTOR' ? ' · 원장' : ''} · {a.status === 'confirmed' && a.confirmedSlot ? a.confirmedSlot : a.slot1}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               onClick={() => setEditingAppointment(a)}
+                              disabled={previewMode}
                               className="text-[10px] px-1.5 py-0.5 rounded border border-white/20 text-slate-300 hover:text-white hover:border-white/40 transition-colors"
                             >
                               일시 변경
@@ -516,6 +541,7 @@ export default function ParentPage() {
         <ReportModal
           mode="parent"
           studentId={child.id}
+          recordView={!previewMode}
           reportId={openReportId ?? undefined}
           onClose={() => { setReportOpen(false); setOpenReportId(null); }}
         />

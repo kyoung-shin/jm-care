@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authorizeStudentAccess } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { sortExamsChronologically } from '@/lib/exam-order';
 import { buildReportModel, resolveCriteria, resolveReportRoadmap } from '@/lib/report-data';
 import { buildReportPdf } from '@/server/report-pdf';
 
@@ -51,6 +52,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const source = {
       ...student,
+      // 화면과 같은 회차 순서(시험 날짜 순)로 맞춘다
+      mockExams: sortExamsChronologically(student.mockExams),
       subjectTargets: (student.subjectTargets as Record<string, number> | null) ?? null,
       daysUntilCSAT: estimateCsatDday(student.grade),
     };

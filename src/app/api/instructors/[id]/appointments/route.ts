@@ -9,8 +9,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   try {
     const requests = await prisma.appointmentRequest.findMany({
-      where: { student: { instructorId: id } },
-      include: { student: { select: { id: true, name: true } } },
+      // 담임 학생의 예약(상담 대상 미지정) + 이 사람을 상담 대상으로 고른 예약(원장 등)
+      where: {
+        OR: [
+          { student: { instructorId: id }, counselorId: null },
+          { counselorId: id },
+        ],
+      },
+      include: {
+        student: { select: { id: true, name: true } },
+        counselor: { select: { id: true, name: true, role: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
     return NextResponse.json(requests);

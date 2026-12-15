@@ -167,7 +167,8 @@ function unitChecks() {
   ok('담임이 입력한 로드맵이 있으면 그것을 리포트에 사용', own?.source === 'student' && own.steps.length === 2, JSON.stringify(own));
   ok('담임 로드맵의 현재 단계 표시', own?.currentIdx === 0 && own.steps[0].content === '고입 선행 — 고입 선행 학습');
   const tpl = resolveReportRoadmap({ finalGoalSchool: '고려대학교', grade: '중1', roadmap: [{ stage: '중1', label: '', desc: '' }] }, rows);
-  ok('담임 로드맵이 비어 있으면 본사 표로 대체', tpl?.source === 'template' && tpl.currentIdx === 1, JSON.stringify(tpl?.source));
+  // 중1 학생이라 중1~중3 단계가 본사 표로 채워지고 현재 단계는 중1
+  ok('담임 로드맵이 비어 있으면 본사 표로 대체', tpl?.source === 'template' && tpl.currentIdx === 0 && tpl.steps[0].stage === '중1', JSON.stringify(tpl));
 
   ok('일시 조립 (달력 값 → 서버 형식)', formatSlot('2026-10-07', '19:30') === '2026.10.07(수) 19:30', formatSlot('2026-10-07', '19:30'));
   ok('일시 분해 (서버 형식 → 달력 값)', parseSlot('2026.10.07(수) 19:30').date === '2026-10-07');
@@ -273,7 +274,7 @@ async function appointmentCalendar(fx: Fx, browser: Browser) {
   await p.getByRole('button', { name: /예약 취소/ }).first().click();
   await p.waitForTimeout(3000);
   const after = (await api(fx.ins, `/api/instructors/${fx.instructorId}/appointments`)).data.find((a: { student: { id: string } }) => a.student.id === fx.studentA);
-  ok('"예약 취소" 누르면 예약이 취소(거절) 상태로', after?.status === 'declined', after?.status);
+  ok('"예약 취소" 누르면 예약이 취소 상태로', after?.status === 'cancelled', after?.status);
   await p.context().close();
 }
 
@@ -326,14 +327,16 @@ async function examEdit(fx: Fx, browser: Browser) {
   await p.goto(`${BASE}/director`, { waitUntil: 'networkidle' });
   await p.waitForSelector('text=학생 변경', { timeout: 60_000 });
   await p.waitForTimeout(1500);
-  await p.locator('text=학생 변경').click();
+  // 처음 들어오면 학생 선택 팝업이 자동으로 뜬다. 안 떠 있으면 직접 연다.
+  if (await p.locator('div.fixed.inset-0').filter({ hasText: '학생 선택' }).count() === 0) await p.locator('text=학생 변경').click();
   await p.waitForTimeout(1000);
   await p.locator('div.fixed.inset-0').getByRole('button', { name: /V3가람/ }).first().click();
   await p.waitForTimeout(2500);
   await p.locator('text=전국 모의고사 누적 현황').scrollIntoViewIfNeeded();
   const editBtns = p.getByRole('button', { name: /^수정$/ });
   ok('각 모의고사 행에 "수정" 버튼 (2회)', await editBtns.count() === 2, `${await editBtns.count()}개`);
-  await editBtns.first().click();
+  // 표는 최신 시험이 위로 오므로 가장 오래된(3월) 회차는 맨 아래 행이다
+  await editBtns.last().click();
   await p.waitForTimeout(500);
   await p.getByLabel('국어 점수').fill('99');
   await p.getByLabel('전국 위치').fill('상위 3%');
@@ -512,7 +515,8 @@ async function editGoalPicker(fx: Fx, browser: Browser) {
   await p.goto(`${BASE}/director`, { waitUntil: 'networkidle' });
   await p.waitForSelector('text=학생 변경', { timeout: 60_000 });
   await p.waitForTimeout(1500);
-  await p.locator('text=학생 변경').click();
+  // 처음 들어오면 학생 선택 팝업이 자동으로 뜬다. 안 떠 있으면 직접 연다.
+  if (await p.locator('div.fixed.inset-0').filter({ hasText: '학생 선택' }).count() === 0) await p.locator('text=학생 변경').click();
   await p.waitForTimeout(1000);
   await p.locator('div.fixed.inset-0').getByRole('button', { name: /V3나래/ }).first().click();
   await p.waitForTimeout(2500);

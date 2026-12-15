@@ -280,6 +280,9 @@ function AdmissionDB() {
 
 function TrackInputForm({ schools, onCreated }: { schools: AdmissionSchoolRow[]; onCreated?: () => void }) {
   const [schoolId, setSchoolId] = useState('');
+  // 목록에 없는 학교는 이름을 직접 입력하면 저장할 때 학교를 함께 만든다
+  const [newSchoolName, setNewSchoolName] = useState('');
+  const isNewSchool = schoolId === '__new__';
   const [name, setName] = useState('');
   const [period, setPeriod] = useState('수시');
   const [type, setType] = useState('');
@@ -303,11 +306,34 @@ function TrackInputForm({ schools, onCreated }: { schools: AdmissionSchoolRow[];
 
   const handleSave = async (status: 'DRAFT' | 'VERIFIED') => {
     if (!schoolId) { setError('학교를 선택해 주세요'); return; }
+    if (isNewSchool && !newSchoolName.trim()) { setError('학교 이름을 입력해 주세요'); return; }
     if (!name.trim()) { setError('전형명을 입력해 주세요'); return; }
     setSaving(true);
     setError('');
     try {
-      const res = await fetch(`/api/admin/admission-schools/${schoolId}/tracks`, {
+      let targetSchoolId = schoolId;
+      if (isNewSchool) {
+        const typed = newSchoolName.trim();
+        // 같은 학년도에 이미 있는 이름이면 그 학교에 붙인다
+        const existing = schools.find(s => s.name === typed && s.year === currentAdmissionYear);
+        if (existing) {
+          targetSchoolId = existing.id;
+        } else {
+          const created = await fetch('/api/admin/admission-schools', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: typed, year: currentAdmissionYear, status, source }),
+          });
+          const sd = await created.json().catch(() => ({}));
+          if (!created.ok || !sd.id) {
+            setError(sd.error || '학교를 만들지 못했습니다');
+            setSaving(false);
+            return;
+          }
+          targetSchoolId = sd.id;
+        }
+      }
+      const res = await fetch(`/api/admin/admission-schools/${targetSchoolId}/tracks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -322,6 +348,7 @@ function TrackInputForm({ schools, onCreated }: { schools: AdmissionSchoolRow[];
         return;
       }
       reset();
+      if (isNewSchool) { setSchoolId(targetSchoolId); setNewSchoolName(''); }
       setSaving(false);
       onCreated?.();
     } catch {
@@ -335,15 +362,26 @@ function TrackInputForm({ schools, onCreated }: { schools: AdmissionSchoolRow[];
       <div className="flex items-center gap-2 mb-4">
         <Edit3 size={14} className="text-violet-600" />
         <div className="serif-ko text-base font-bold text-slate-900">
-          전형 입력 폼{selectedSchool ? ` — ${selectedSchool.name}` : ''}
+          전형 입력 폼{selectedSchool ? ` — ${selectedSchool.name}` : isNewSchool && newSchoolName.trim() ? ` — ${newSchoolName.trim()} (새 학교)` : ''}
         </div>
       </div>
       <div className="grid grid-cols-2 gap-4">
         <Field label="학교" required>
-          <select value={schoolId} onChange={e => setSchoolId(e.target.value)} className={inputCls}>
+          <select aria-label="전형 입력 학교" value={schoolId} onChange={e => setSchoolId(e.target.value)} className={inputCls}>
             <option value="">학교를 선택하세요</option>
             {schools.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value="__new__">+ 직접 입력 (새 학교)</option>
           </select>
+          {isNewSchool && (
+            <input
+              aria-label="새 학교 이름"
+              value={newSchoolName}
+              onChange={e => setNewSchoolName(e.target.value)}
+              placeholder="학교 이름 (예: 연세대학교)"
+              className={`${inputCls} mt-2`}
+              autoFocus
+            />
+          )}
         </Field>
         <Field label="전형명" required>
           <input value={name} onChange={e => setName(e.target.value)} placeholder="예: 학업우수전형" className={inputCls} />

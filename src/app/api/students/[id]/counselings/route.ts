@@ -14,6 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     });
     // Map DB schema to frontend shape
     const mapped = counselings.map(c => ({
+      id: c.id,
       date: c.date, type: c.type, topic: c.topic,
       summary: c.summary, internalMemo: c.internalMemo ?? '',
       parentShare: c.parentShare ?? '',
@@ -69,9 +70,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { date, counselingId, status } = await req.json();
 
     if (counselingId) {
+      const target = await prisma.counseling.findUnique({ where: { id: counselingId }, select: { studentId: true, actionStatus: true } });
+      if (!target || target.studentId !== id) return NextResponse.json({ error: 'Counseling not found' }, { status: 404 });
+      // status 를 안 보내면 완료 ↔ 진행 중을 뒤집는다
+      const next = typeof status === 'string' && status ? status : target.actionStatus === 'completed' ? 'in-progress' : 'completed';
       const updated = await prisma.counseling.update({
         where: { id: counselingId },
-        data: { actionStatus: status },
+        data: { actionStatus: next },
       });
       return NextResponse.json(updated);
     }

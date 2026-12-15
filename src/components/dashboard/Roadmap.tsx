@@ -1,4 +1,5 @@
 import { Map, Clock, Sparkles, Flag, Award } from 'lucide-react';
+import type { MergedRoadmapStep } from '@/lib/report-data';
 
 export interface RoadmapStep {
   stage: string;
@@ -8,30 +9,23 @@ export interface RoadmapStep {
   status: 'done' | 'current' | 'upcoming' | 'goal';
 }
 
-const GRADE_SEQUENCE = ['초1', '초2', '초3', '초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3'];
-function stagesFromGrade(grade?: string | null): string[] {
-  const idx = grade ? GRADE_SEQUENCE.indexOf(grade) : -1;
-  return idx === -1 ? ['중2', '중3', '고1', '고2', '고3'] : GRADE_SEQUENCE.slice(idx);
-}
-
 interface Props {
-  roadmap?: RoadmapStep[] | null;
+  /** buildStudentRoadmap() 결과 — 담임 입력 + 비어 있는 단계는 목표별 기본 로드맵 */
+  steps: MergedRoadmapStep[];
+  /** 기본 로드맵을 가져온 목표 유형 (예: "고려대 등 상위권 대학") */
+  templateGoal?: string | null;
   daysUntilCSAT?: number | null;
   daysUntilHS?: number | null;
   finalGoalSchool?: string | null;
-  studentGrade?: string | null;
 }
 
-export default function Roadmap({ roadmap, daysUntilCSAT, daysUntilHS, finalGoalSchool, studentGrade }: Props) {
-  const hasRealRoadmap = !!(roadmap && roadmap.length > 0);
-  const steps: RoadmapStep[] = hasRealRoadmap
-    ? roadmap!
-    : stagesFromGrade(studentGrade).map(stage => ({ stage, period: '', label: '', desc: '', status: 'upcoming' as const }));
-  const currentPct = (() => {
-    if (!hasRealRoadmap || steps.length <= 1) return 8;
-    const idx = steps.findIndex(s => s.status === 'current');
-    return idx === -1 ? 8 : Math.round((idx / (steps.length - 1)) * 100);
-  })();
+export default function Roadmap({ steps, templateGoal, daysUntilCSAT, daysUntilHS, finalGoalSchool }: Props) {
+  const hasAny = steps.some(s => s.source !== 'empty');
+  const hasStudent = steps.some(s => s.source === 'student');
+  const hasTemplate = steps.some(s => s.source === 'template');
+  const currentIdx = steps.findIndex(s => s.isCurrent);
+  const lastIdx = steps.length - 1;
+  const currentPct = currentIdx <= 0 || steps.length <= 1 ? 8 : Math.round((currentIdx / lastIdx) * 100);
 
   return (
     <div className="bg-white border border-stone-200 rounded-xl p-6 mb-4">
@@ -53,9 +47,9 @@ export default function Roadmap({ roadmap, daysUntilCSAT, daysUntilHS, finalGoal
         </div>
       </div>
 
-      {!hasRealRoadmap && (
+      {!hasAny && (
         <div className="mb-4 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          아직 입력된 로드맵이 없습니다. &quot;학생 종합 현황 입력&quot;에서 단계별 제목·설명과 현재 단계를 설정할 수 있습니다.
+          아직 입력된 로드맵이 없고, 목표에 맞는 기본 로드맵도 없습니다. &quot;학생 종합 현황 입력&quot;에서 단계별 내용을 입력하거나 본사에서 학년별 공부내용을 등록해 주세요.
         </div>
       )}
 
@@ -65,8 +59,8 @@ export default function Roadmap({ roadmap, daysUntilCSAT, daysUntilHS, finalGoal
         <div className="absolute left-0 top-[18px] h-1 bg-gradient-to-r from-emerald-500 to-amber-400 rounded-full" style={{ width: `${currentPct}%` }} />
         <div className="grid gap-3 relative" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
           {steps.map((r, i) => {
-            const isCurrent = hasRealRoadmap && r.status === 'current';
-            const isGoal = hasRealRoadmap && r.status === 'goal';
+            const isCurrent = r.isCurrent;
+            const isGoal = i === lastIdx && !isCurrent;
             return (
               <div key={i}>
                 <div className="flex items-center mb-3 h-10">
@@ -85,7 +79,7 @@ export default function Roadmap({ roadmap, daysUntilCSAT, daysUntilHS, finalGoal
                 <div className={`rounded-lg p-3 border ${isCurrent ? 'bg-amber-50 border-amber-300' : isGoal ? 'bg-slate-900 border-slate-900 text-white' : 'bg-stone-50/60 border-stone-200'}`}>
                   <div className="flex items-baseline gap-1.5">
                     <span className={`serif-ko text-base font-black ${isGoal ? 'text-amber-300' : 'text-slate-900'}`}>{r.stage}</span>
-                    {r.period && <span className={`text-[10px] num ${isGoal ? 'text-slate-400' : 'text-slate-500'}`}>{r.period}</span>}
+                    {r.source === 'template' && <span className={`text-[9px] px-1 rounded ${isGoal ? 'bg-white/10 text-slate-300' : 'bg-stone-200 text-slate-500'}`}>기본</span>}
                   </div>
                   <div className={`text-xs font-bold mt-1 ${isGoal ? 'text-white' : r.label ? 'text-slate-800' : 'text-slate-400 italic'}`}>{r.label || '미입력'}</div>
                   {r.desc && <div className={`text-[10px] mt-1 leading-relaxed ${isGoal ? 'text-slate-300' : 'text-slate-500'}`}>{r.desc}</div>}
@@ -98,10 +92,13 @@ export default function Roadmap({ roadmap, daysUntilCSAT, daysUntilHS, finalGoal
         </div>
       </div>
 
-      {hasRealRoadmap && (
+      {hasAny && (
         <div className="mt-4 pt-4 border-t border-stone-100 text-[11px] text-slate-500 flex items-start gap-2">
           <Sparkles size={11} className="text-amber-500 mt-0.5 shrink-0" />
-          <span>각 단계의 제목·설명은 &quot;학생 종합 현황 입력&quot;에서 강사가 직접 설정한 내용입니다.</span>
+          <span>
+            {hasStudent && '제목·설명은 "학생 종합 현황 입력"에서 담임이 설정한 내용입니다. '}
+            {hasTemplate && `"기본" 표시 단계는 ${templateGoal ? `"${templateGoal}" ` : ''}목표의 본사 기본 로드맵입니다 — 현황 입력에서 내용을 적으면 바뀌고, 지우면 다시 기본으로 돌아옵니다.`}
+          </span>
         </div>
       )}
     </div>

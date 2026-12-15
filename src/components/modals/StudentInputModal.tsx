@@ -3,6 +3,9 @@
 import { useState, useEffect } from 'react';
 import { X, Target, Activity, TrendingUp, Map, Save, NotebookPen } from 'lucide-react';
 import { subjectsForGrade, averageOfSubjects, type SubjectField } from '@/lib/subjects';
+import { formatExamDate } from '@/lib/exam-order';
+import { stagesFromGrade } from '@/lib/grades';
+import { buildStudentRoadmap, type RoadmapRow } from '@/lib/report-data';
 
 interface Props {
   studentId: string;
@@ -12,11 +15,6 @@ interface Props {
   onSaved?: () => void;
 }
 
-const GRADE_SEQUENCE = ['초1', '초2', '초3', '초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3'];
-function stagesFromGrade(grade?: string): string[] {
-  const idx = grade ? GRADE_SEQUENCE.indexOf(grade) : -1;
-  return idx === -1 ? ['중2', '중3', '고1', '고2', '고3'] : GRADE_SEQUENCE.slice(idx);
-}
 const RISK_LABELS = ['출결', '과제 수행률', '학습 태도', '종합 이탈위험'] as const;
 
 interface RoadmapEntry { stage: string; label?: string; desc?: string; status?: string }
@@ -55,6 +53,13 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
   // 로드맵 — 단계별 제목/설명 + 현재 단계
   const [currentStage, setCurrentStage] = useState('');
   const [roadmapStages, setRoadmapStages] = useState<Record<string, { label: string; desc: string }>>({});
+  // 불러온 로드맵 — 바뀐 게 있을 때만 저장해 쓸데없는 이력이 쌓이지 않게 한다
+  const [loadedRoadmap, setLoadedRoadmap] = useState('');
+  // 목표별 기본 로드맵 (비워 둔 단계에 대신 표시된다)
+  const [roadmapRows, setRoadmapRows] = useState<RoadmapRow[]>([]);
+  useEffect(() => {
+    fetch('/api/admin/goal-roadmaps').then(r => (r.ok ? r.json() : [])).then(d => { if (Array.isArray(d)) setRoadmapRows(d); }).catch(() => {});
+  }, []);
   const updateRoadmapStage = (stage: string, field: 'label' | 'desc', value: string) => {
     setRoadmapStages(prev => {
       const current = prev[stage] ?? { label: '', desc: '' };
@@ -66,6 +71,16 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
   const [recordSpecialNotes, setRecordSpecialNotes] = useState('');
   const [recordRemarks, setRecordRemarks] = useState('');
   const [loadedRecord, setLoadedRecord] = useState({ special: '', remarks: '' });
+
+  // 지금 입력된 목표로 찾은 기본 로드맵 (담임 입력을 뺀 상태)
+  const defaultRoadmap = buildStudentRoadmap(
+    { roadmap: [], grade, finalGoalSchool: goal.finalGoalSchool, finalGoalDetail: goal.finalGoalDetail },
+    roadmapRows
+  );
+  // (이 파일에서 Map 은 lucide 아이콘 이름이라 일반 객체로 둔다)
+  const defaultByStage: Record<string, string> = Object.fromEntries(
+    defaultRoadmap.steps.filter(st => st.source === 'template').map(st => [st.stage, st.content])
+  );
 
   // 과목별 목표점수의 종합(평균). 입력된 과목만으로 계산한다.
   const targetAverage = averageOfSubjects(
@@ -115,6 +130,7 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
         setTargets(Object.fromEntries(Object.entries(t).map(([k, v]) => [k, String(v)])));
 
         const roadmap = Array.isArray(d.roadmap) ? d.roadmap as RoadmapEntry[] : [];
+        setLoadedRoadmap(JSON.stringify(roadmap.map(r => [r.stage, (r.label ?? '').trim(), (r.desc ?? '').trim(), r.status === 'current'])));
         if (roadmap.length > 0) {
           setRoadmapStages(Object.fromEntries(
             roadmap.map(r => [r.stage, { label: r.label ?? '', desc: r.desc ?? '' }])
@@ -165,7 +181,8 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
         const res = await fetch(`/api/students/${studentId}/mock-exams`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...exam, ...scores, avg }),
+          // 달력 값 "2026-05-16" 을 화면 표기 "2026.05.16" 으로 저장한다 (정렬은 날짜 기준)
+          body: JSON.stringify({ ...exam, date: formatExamDate(exam.date), ...scores, avg }),
         });
         if (!res.ok) throw new Error('모의고사 점수 저장 실패');
       }
@@ -180,9 +197,13 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
       const currentIdx = ROADMAP_STAGES.indexOf(currentStage);
       const lastIdx = ROADMAP_STAGES.length - 1;
       // 단계 내용만 적고 '현재'를 고르지 않아도 저장한다.
-      // (예전에는 현재 단계를 고르지 않으면 입력한 로드맵이 통째로 버려졌다)
+      // 내용을 모두 지우고 저장하면 빈 로드맵이 저장되어 기본 로드맵으로 돌아간다.
       const hasRoadmapText = ROADMAP_STAGES.some(st => roadmapStages[st]?.label?.trim() || roadmapStages[st]?.desc?.trim());
-      const roadmap = currentStage || hasRoadmapText
+      const roadmapChanged = JSON.stringify(ROADMAP_STAGES
+        .filter(st => currentStage === st || roadmapStages[st]?.label?.trim() || roadmapStages[st]?.desc?.trim())
+        .map(st => [st, roadmapStages[st]?.label?.trim() ?? '', roadmapStages[st]?.desc?.trim() ?? '', currentStage === st]))
+        !== JSON.stringify(JSON.parse(loadedRoadmap || '[]').filter((r: [string, string, string, boolean]) => r[1] || r[2] || r[3]));
+      const roadmap = roadmapChanged && (currentStage || hasRoadmapText)
         ? ROADMAP_STAGES.map((stage, i) => ({
             stage,
             period: i === currentIdx ? '현재' : '',
@@ -193,7 +214,7 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
               : currentIdx >= 0 && i < currentIdx ? 'done' as const
               : 'upcoming' as const,
           }))
-        : undefined;
+        : roadmapChanged ? [] : undefined;
 
       const riskSignals = RISK_LABELS
         .filter(label => risk[label]?.value?.trim())
@@ -297,7 +318,7 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
                 <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 space-y-3">
                   <div className="grid grid-cols-3 gap-3">
                     <input className={inputCls} placeholder="회차 (예: 5차)" value={exam.name} onChange={e => setExam(x => ({ ...x, name: e.target.value }))} />
-                    <input className={inputCls} placeholder="날짜 (예: 2026.05.16)" value={exam.date} onChange={e => setExam(x => ({ ...x, date: e.target.value }))} />
+                    <input className={inputCls} type="date" aria-label="시험 날짜" value={exam.date} onChange={e => setExam(x => ({ ...x, date: e.target.value }))} />
                     <input className={inputCls} placeholder="시험명" value={exam.fullName} onChange={e => setExam(x => ({ ...x, fullName: e.target.value }))} />
                   </div>
                   <div className={`grid gap-3 ${subjects.length === 5 ? 'grid-cols-6' : 'grid-cols-5'}`}>
@@ -319,14 +340,28 @@ export default function StudentInputModal({ studentId, studentName, grade, onClo
             {/* 로드맵 */}
             <section>
               <div className="flex items-center gap-2 mb-3"><Map size={14} className="text-slate-700" /><div className="text-sm font-bold text-slate-900">장기 로드맵</div></div>
-              <div className="text-[11px] text-slate-500 mb-2">단계별 제목·설명을 입력하고, 현재 단계를 표시하세요. 비워두면 해당 단계는 미입력으로 표시됩니다.</div>
+              <div className="flex items-start justify-between gap-3 mb-2">
+                <div className="text-[11px] text-slate-500">
+                  단계별 제목·설명을 입력하고 현재 단계를 표시하세요. 비워 둔 단계는 목표에 맞는 <span className="font-semibold">기본 로드맵</span>(흐린 글씨)이 표시됩니다.
+                  {defaultRoadmap.templateGoal && <> · 기본: {defaultRoadmap.templateGoal}</>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRoadmapStages({})}
+                  disabled={!ROADMAP_STAGES.some(st => roadmapStages[st]?.label || roadmapStages[st]?.desc)}
+                  className="shrink-0 text-[11px] px-2 py-1 border border-stone-300 rounded-lg text-slate-600 hover:bg-stone-50 disabled:opacity-40"
+                >
+                  기본 로드맵으로 되돌리기
+                </button>
+              </div>
               <div className="space-y-2">
                 {ROADMAP_STAGES.map(stage => (
                   <div key={stage} className="grid grid-cols-[52px_1fr_1fr_60px] gap-2 items-center">
                     <div className="text-xs font-bold text-slate-700">{stage}</div>
                     <input
                       className={inputCls}
-                      placeholder="단계 제목 (예: 기초 역량 완성)"
+                      placeholder={defaultByStage[stage] ? `기본: ${defaultByStage[stage]}` : '단계 제목 (예: 기초 역량 완성)'}
+                      title={defaultByStage[stage] ?? undefined}
                       value={roadmapStages[stage]?.label ?? ''}
                       onChange={e => updateRoadmapStage(stage, 'label', e.target.value)}
                     />

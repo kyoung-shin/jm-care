@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authorizeStudentAccess, studentAccessError, writeForbidden } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { sortExamsChronologically } from '@/lib/exam-order';
 
 // 초1~고3을 0~11 단계로 매핑 (한국 학제 기준)
 const GRADE_INDEX: Record<string, number> = {
@@ -50,12 +51,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         reports: { orderBy: { createdAt: 'desc' } },
         goalHistories: { orderBy: { createdAt: 'desc' } },
         statusUpdates: { orderBy: { createdAt: 'asc' }, select: { overallReadiness: true, createdAt: true } },
-        appointmentRequests: { orderBy: { createdAt: 'desc' } },
+        appointmentRequests: { orderBy: { createdAt: 'desc' }, include: { counselor: { select: { name: true, role: true } } } },
       },
     });
     if (!student) return NextResponse.json({ error: 'Student not found' }, { status: 404 });
     const dday = estimateDday(student.grade);
-    return NextResponse.json({ ...student, ...dday });
+    // 성적은 시험 날짜 순 (입력 순서가 아니라)
+    return NextResponse.json({ ...student, mockExams: sortExamsChronologically(student.mockExams), ...dday });
   } catch (error) {
     return NextResponse.json({ error: 'Failed to fetch student' }, { status: 500 });
   }

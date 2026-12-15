@@ -115,6 +115,7 @@ model User {
   createdAt        DateTime        @default(now())
   pendingUser      PendingUser?
   scheduleEvents   ScheduleEvent[]
+  counselingAppointments AppointmentRequest[] @relation("AppointmentCounselor")
 }
 
 model ScheduleEvent {
@@ -276,8 +277,11 @@ model AppointmentRequest {
   slot1         String
   slot2         String
   slot3         String
-  status        String   @default("pending") // pending | confirmed | declined
+  status        String   @default("pending") // pending | confirmed | declined | cancelled
   confirmedSlot String?
+  // 상담할 사람. 비어 있으면 학생의 담임 강사 (학부모가 원장을 고를 수도 있다)
+  counselorId   String?
+  counselor     User?    @relation("AppointmentCounselor", fields: [counselorId], references: [id], onDelete: SetNull)
   requestedBy   String?
   createdAt     DateTime @default(now())
 }

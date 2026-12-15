@@ -10,7 +10,7 @@ import { LineChart, Line, ResponsiveContainer, CartesianGrid, XAxis, YAxis, Tool
 import { statusConfig, actionStatusConfig } from '@/lib/dummy-data';
 import { buildReportModel, formatPeriodLabel, resolveCriteria, resolveReportRoadmap,
   type CriteriaRow, type RoadmapRow } from '@/lib/report-data';
-import { subjectsForGrade } from '@/lib/subjects';
+import { subjectsForGrade, subjectTooltipOrder } from '@/lib/subjects';
 import { computeScoreDomain, isWithinDomain } from '@/lib/chart-scale';
 
 interface Props {
@@ -20,6 +20,8 @@ interface Props {
   studentName?: string;
   reportId?: string;
   onSent?: () => void;
+  /** 학부모 모드에서 열람 기록을 남길지 (원장 미리보기에서는 남기지 않는다) */
+  recordView?: boolean;
   /** 넘기면 헤더에서 리포트 대상 학생을 바꿀 수 있다 (원장·강사 화면) */
   students?: Array<{ id: string; name: string; grade?: string }>;
 }
@@ -108,7 +110,7 @@ function defaultMessage(name?: string | null) {
     `이번 리포트에는 그동안의 성장을 함께 담았습니다. 궁금하신 점은 언제든 연락 주십시오.`;
 }
 
-export default function ReportModal({ mode, onClose, studentId: initialStudentId, studentName, reportId, onSent, students }: Props) {
+export default function ReportModal({ mode, onClose, studentId: initialStudentId, studentName, reportId, onSent, students, recordView = true }: Props) {
   const isDirector = mode === 'director';
   const [step, setStep] = useState<'review' | 'sent'>(isDirector ? 'review' : 'review');
   const [parentPeriod, setParentPeriod] = useState('');
@@ -175,8 +177,8 @@ export default function ReportModal({ mode, onClose, studentId: initialStudentId
         setIncludeGrades(real.includeGrades !== false);
       }
     }).catch(() => {});
-    fetch(`/api/students/${studentId}/reports/${reportId}/view`, { method: 'POST' }).catch(() => {});
-  }, [isDirector, studentId, reportId]);
+    if (recordView) fetch(`/api/students/${studentId}/reports/${reportId}/view`, { method: 'POST' }).catch(() => {});
+  }, [isDirector, studentId, reportId, recordView]);
 
   // 상단에서 선택한 시점(=모의고사 회차)까지의 데이터로 리포트를 구성. 아직 선택하지 않았다면 최신 회차 기준.
   // 수치 계산은 PDF 출력과 공유하는 buildReportModel 에서만 한다.
@@ -421,7 +423,7 @@ export default function ReportModal({ mode, onClose, studentId: initialStudentId
                                 <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" vertical={false} />
                                 <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
                                 <YAxis domain={scoreDomain} ticks={scoreTicks} allowDecimals={false} tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                                <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8 }} />
+                                <Tooltip itemSorter={subjectTooltipOrder} contentStyle={{ fontSize: 11, borderRadius: 8 }} />
                                 {isWithinDomain(90, scoreDomain) && <ReferenceLine y={90} stroke="#94a3b8" strokeDasharray="4 4" />}
                                 <Line type="monotone" dataKey="avg" name="종합" stroke="#0f172a" strokeWidth={3} dot={{ r: 4 }} />
                                 {includeGrades && subjectDefs.map(sd => (

@@ -270,10 +270,15 @@ async function signIn(ctx: BrowserContext, username: string): Promise<Page> {
 async function selectStudent(page: Page, name: string) {
   await page.waitForSelector('text=학생 변경', { timeout: 60_000 });
   await page.waitForTimeout(1500);
-  if (await page.locator(`text=${name} ·`).count() === 0) {
+  // 학생이 여럿이면 처음 들어올 때 학생 선택 팝업이 자동으로 뜬다
+  const popup = page.locator('div.fixed.inset-0').filter({ hasText: '학생 선택' });
+  if (await popup.count() > 0) {
+    await popup.getByRole('button', { name: new RegExp(name) }).first().click();
+    await page.waitForTimeout(2500);
+  } else if (await page.locator(`text=${name} ·`).count() === 0) {
     await page.locator('text=학생 변경').click();
     await page.waitForTimeout(1200);
-    await page.getByRole('button', { name: new RegExp(name) }).first().click();
+    await page.locator('div.fixed.inset-0').getByRole('button', { name: new RegExp(name) }).first().click();
     await page.waitForTimeout(2500);
   }
   await page.waitForSelector(`text=${name}`, { timeout: 30_000 });

@@ -15,7 +15,8 @@
     "db:studio": "prisma studio",
     "e2e:pdf": "dotenv -e .env.local -- npx tsx e2e/report-pdf.ts",
     "e2e:v3": "dotenv -e .env.local -- npx tsx e2e/req-v3.ts",
-    "e2e:signup-parent": "dotenv -e .env.local -- npx tsx e2e/signup-parent.ts"
+    "e2e:signup-parent": "dotenv -e .env.local -- npx tsx e2e/signup-parent.ts",
+    "e2e:v4": "dotenv -e .env.local -- npx tsx e2e/req-v4.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.4.0",

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, UserPlus, Users, Search } from 'lucide-react';
 import GoalPicker, { useAdmissionCatalog } from '@/components/GoalPicker';
+import { GRADES } from '@/lib/grades';
 
 interface ParentOption { id: string; name: string; phone: string | null; children: Array<{ id: string; name: string; grade: string }> }
 
@@ -117,7 +118,8 @@ export default function NewStudentPage() {
             <div>
               <label className="text-xs font-semibold text-slate-600 mb-1.5 block">학년</label>
               <select value={form.grade} onChange={e => update('grade', e.target.value)} className="w-full text-sm border border-stone-300 rounded-lg px-3 py-2.5 bg-white">
-                {['중1','중2','중3','고1','고2','고3'].map(g => <option key={g}>{g}</option>)}
+                {/* 수정 화면과 같은 학년 목록 (초1~고3) */}
+                {GRADES.map(g => <option key={g}>{g}</option>)}
               </select>
             </div>
             <div>

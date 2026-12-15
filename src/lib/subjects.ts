@@ -66,3 +66,14 @@ export function averageOfSubjects(
   if (vals.length === 0) return null;
   return +(vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1);
 }
+
+// 그래프 툴팁 항목 순서. recharts 는 기본으로 이름 가나다순(과학·국어·사회…)으로 늘어놓으므로
+// 국어 · 영어 · 수학 · 사회 · 과학(탐구) · 종합 순서를 직접 지정한다.
+const TOOLTIP_ORDER = ['국어', '영어', '수학', '사회', '과학', '탐구', '종합'];
+
+/** recharts Tooltip 의 itemSorter 로 넘긴다 */
+export function subjectTooltipOrder(item: { name?: unknown; dataKey?: unknown }): number {
+  const key = String(item.name ?? item.dataKey ?? '');
+  const i = TOOLTIP_ORDER.findIndex(label => key.startsWith(label));
+  return i === -1 ? TOOLTIP_ORDER.length : i;
+}
