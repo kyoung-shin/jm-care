@@ -21,7 +21,8 @@ const HEADED = process.env.E2E_HEADED === '1';
 const TAG = 'v5' + Date.now().toString().slice(-6);
 const PW = 'E2e!' + Math.random().toString(36).slice(2, 10);
 const BRANCH_NAME = `ZZ_자동검증_${TAG}`;
-const ROADMAP_GOAL = `E2E고려대 등 상위권 대학 ${TAG}`;
+// 운영 DB 에는 실제 대학별 로드맵(고려대학교 등)이 있으므로 겹치지 않는 목표명을 쓴다
+const ROADMAP_GOAL = `E2E목표대학${TAG}`;
 const NEW_SCHOOL = `E2E신규학교${TAG}`;
 const ARTIFACTS = fs.mkdtempSync(path.join(os.tmpdir(), 'jmcare-v4-'));
 
@@ -110,7 +111,7 @@ async function fixture(): Promise<Fx> {
   const ins = jar(); await login(ins, insU);
 
   const mk = async (name: string, grade: string) =>
-    (await post(dir, '/api/students', { name, grade, school: 'V5중', instructorId: ip.userId, finalGoalSchool: '고려대학교', finalGoalDetail: '인문' })).data.id as string;
+    (await post(dir, '/api/students', { name, grade, school: 'V5중', instructorId: ip.userId, finalGoalSchool: ROADMAP_GOAL, finalGoalDetail: '인문' })).data.id as string;
   const studentA = await mk('V5가온', '중1');
   const studentB = await mk('V5누리', '중1');
   // 입력 순서를 일부러 섞는다 (9월 → 10월 → 4월 → 6월)
@@ -213,6 +214,7 @@ async function roadmap(fx: Fx, browser: Browser) {
   await p.waitForSelector('text=장기 로드맵', { timeout: 60_000 });
   await p.waitForTimeout(1500);
   const rm = p.locator('div.bg-white').filter({ has: p.locator('text=/장기 로드맵$/') }).first();
+  await rm.locator('text=기본로드맵-중1').waitFor({ timeout: 30_000 }).catch(() => {});
   ok('입력이 없어도 목표에 맞는 기본 로드맵 표시', await rm.locator('text=기본로드맵-중1').count() > 0);
   ok('기본 로드맵 단계에 "기본" 표시', await rm.locator('span:text-is("기본")').count() >= 3);
   await rm.scrollIntoViewIfNeeded();
@@ -224,6 +226,7 @@ async function roadmap(fx: Fx, browser: Browser) {
   await p.waitForSelector('text=바꿀 부분만', { timeout: 30_000 });
   await p.waitForTimeout(1500);
   const row = p.locator('div.grid:has(> div:text-is("중1"))');
+  await p.waitForFunction(() => document.querySelector('div.grid input[placeholder^="기본:"]'), null, { timeout: 30_000 }).catch(() => {});
   ok('비워 둔 단계에 기본 로드맵이 흐린 글씨로', (await row.locator('input').first().getAttribute('placeholder'))?.includes('기본로드맵-중1') ?? false);
   await row.locator('input').first().fill('V5직접입력');
   await p.getByRole('button', { name: /^저장$/ }).last().click();
@@ -312,7 +315,9 @@ async function appointments(fx: Fx, browser: Browser) {
   await ipanel.getByLabel('직접 선택 날짜').first().fill(weekDay(1, 2));
   await ipanel.getByLabel('직접 선택 시간').first().fill('16:30');
   await ipanel.getByRole('button', { name: /이 일시로 확정/ }).first().click();
-  await ip.waitForTimeout(3500);
+  // 확정 처리 → 그 주 일정 불러오기까지 기다린다
+  await ip.locator('div.grid.grid-cols-5').locator('text=V5가온 학부모').waitFor({ timeout: 30_000 }).catch(() => {});
+  await ip.waitForTimeout(500);
   const title = await ip.getByTestId('schedule-title').innerText();
   ok('다른 주로 확정하면 일정이 그 주로 이동', !title.includes('이번 주'), title);
   const grid = ip.locator('div.grid.grid-cols-5');
@@ -348,7 +353,8 @@ async function counseling(fx: Fx, browser: Browser) {
   await p.getByRole('button', { name: /상담 기록 \+/ }).click();
   await p.waitForSelector('text=새 상담 기록 작성', { timeout: 20_000 });
   await p.getByLabel('상담 학생').selectOption(fx.studentA);
-  await p.waitForTimeout(1500);
+  // 담당자 목록은 열린 뒤에 불러온다 (운영에서는 1초 가까이 걸린다)
+  await p.waitForFunction(() => Array.from(document.querySelectorAll('select[aria-label="담당"] option')).some(o => o.textContent?.includes('원장')), null, { timeout: 30_000 }).catch(() => {});
   const owners = await p.getByLabel('담당').locator('option').allInnerTexts();
   ok('담당자 목록 = 지점 강사 + 원장', owners.includes('V5강사 강사') && owners.includes('V5보조강사 강사') && owners.includes('V5원장 원장'), owners.join(', '));
   ok('예전 고정 이름(박지훈·김서연) 없음', !owners.some(o => o.includes('박지훈') || o.includes('김서연')));

@@ -59,6 +59,7 @@ interface Summary {
   actions: ActionItem[];
   alertStudents: AlertStudent[];
   schedule: ScheduleDay[];
+  weekOffset?: number;
   todayItems: number;
   urgentActions: number;
 }
@@ -338,7 +339,9 @@ function InstructorPage() {
           <div className="flex items-center gap-2">
             <Calendar size={14} className="text-slate-700" />
             <div className="serif-ko text-base font-bold text-slate-900" data-testid="schedule-title">
-              {weekOffset === 0 ? '이번 주 일정' : `${summary.schedule[0]?.date} ~ ${summary.schedule[summary.schedule.length - 1]?.date} 일정`}
+              {/* 제목은 "받아 온" 일정의 주 기준. 다른 주를 불러오는 중이면 그렇다고 표시한다 */}
+              {(summary.weekOffset ?? 0) === 0 ? '이번 주 일정' : `${summary.schedule[0]?.date} ~ ${summary.schedule[summary.schedule.length - 1]?.date} 일정`}
+              {(summary.weekOffset ?? 0) !== weekOffset && <span className="ml-2 text-[11px] font-normal text-slate-400">불러오는 중…</span>}
             </div>
           </div>
           <div className="flex items-center gap-1.5">

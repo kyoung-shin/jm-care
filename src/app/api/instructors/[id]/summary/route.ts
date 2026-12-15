@@ -117,6 +117,8 @@ export async function GET(
     actions,
     alertStudents,
     schedule,
+    // 이 일정이 어느 주인지 — 화면이 다른 주를 불러오는 동안 제목과 날짜가 어긋나지 않게 한다
+    weekOffset,
     todayItems,
     urgentActions,
   });
